@@ -118,7 +118,7 @@ class MaieApp {
   Future<void> ensureBootstrap() async {
     const handle = 'maie';
     final hash = _password.hash('maie-admin');
-    await db.service.execute(
+    await db.bypass.execute(
       r'''
       update Person
       filter .handle = 'admin'
@@ -131,7 +131,7 @@ class MaieApp {
       ''',
       {'handle': handle},
     );
-    await db.service.execute(
+    await db.bypass.execute(
       r'''
       insert Person {
         handle := <str>$handle,
@@ -142,7 +142,7 @@ class MaieApp {
       ''',
       {'handle': handle},
     );
-    await db.service.execute(
+    await db.bypass.execute(
       r'''
       with p := assert_exists((select Person filter .handle = <str>$handle))
       insert LocalCredential {
@@ -153,7 +153,7 @@ class MaieApp {
       ''',
       {'handle': handle, 'hash': hash},
     );
-    await db.service.execute(
+    await db.bypass.execute(
       r'''
       update LocalCredential
       filter .person.handle = <str>$handle

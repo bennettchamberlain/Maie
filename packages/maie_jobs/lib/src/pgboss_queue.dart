@@ -111,19 +111,50 @@ class PgBossQueue {
 
   String get _fetchNextJob =>
       '''
-    with next as (
-      select id from $schema.job
-      where name = @name and state < 'active' and start_after < now()
+    with chosen as (
+      select id from (
+        select distinct on (
+          case
+            when coalesce(j.policy, '') in ('singleton', 'stately')
+            then coalesce(j.singleton_key, '')
+            else j.id::text
+          end
+        ) j.id, j.priority, j.created_on
+        from $schema.job j
+        where j.name = @name and j.state < 'active' and j.start_after < now()
+          and (
+            coalesce(j.policy, '') not in ('singleton', 'stately')
+            or not exists (
+              select 1 from $schema.job a
+              where a.name = j.name
+                and a.state = 'active'
+                and coalesce(a.singleton_key, '') = coalesce(j.singleton_key, '')
+            )
+          )
+        order by
+          case
+            when coalesce(j.policy, '') in ('singleton', 'stately')
+            then coalesce(j.singleton_key, '')
+            else j.id::text
+          end,
+          j.priority desc, j.created_on, j.id
+      ) one_per_key
       order by priority desc, created_on, id
       limit @n
+    ),
+    locked as (
+      select j.id
+      from $schema.job j
+      join chosen c on c.id = j.id
+      where j.name = @name and j.state < 'active'
       for update skip locked
     )
     update $schema.job j set
       state = 'active',
       started_on = now(),
-      retry_count = case when started_on is not null then retry_count + 1 else retry_count end
-    from next
-    where name = @name and j.id = next.id
+      retry_count = case when j.started_on is not null then j.retry_count + 1 else j.retry_count end
+    from locked
+    where j.name = @name and j.id = locked.id
     returning j.id, j.name, j.data, j.retry_count,
               extract(epoch from j.expire_in)::float8 as expire_in_seconds''';
 
